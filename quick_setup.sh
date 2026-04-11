@@ -25,7 +25,7 @@ NC='\033[0m'
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_DIR="${SCRIPT_DIR}/env"
-PYTHON_VERSION="3.11"
+PYTHON_VERSION="3.12"
 
 info()    { echo -e "${BLUE}[INFO]${NC} $1"; }
 success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
@@ -33,21 +33,36 @@ warn()    { echo -e "${YELLOW}[WARNING]${NC} $1"; }
 error()   { echo -e "${RED}[ERROR]${NC} $1"; }
 
 if command -v mamba &> /dev/null; then
-    CONDA_CMD="mamba"
+    CREATE_MODE="mamba"
 elif command -v conda &> /dev/null; then
-    CONDA_CMD="conda"
+    CREATE_MODE="conda"
+elif command -v "python${PYTHON_VERSION}" &> /dev/null; then
+    CREATE_MODE="venv"
+elif command -v python3 &> /dev/null; then
+    CREATE_MODE="venv-fallback"
+    warn "Neither conda/mamba nor python${PYTHON_VERSION} found; will use 'python3 -m venv' (version may differ from ${PYTHON_VERSION})."
 else
-    error "Neither conda nor mamba found. Install Miniconda or Mambaforge first."
+    error "No conda/mamba and no python3 on PATH. Install Miniconda or Python ${PYTHON_VERSION}+ first."
     exit 1
 fi
-info "Using ${CONDA_CMD}"
+info "Using ${CREATE_MODE}"
 
 echo
 info "Step 1: create venv at ${ENV_DIR}"
 if [ -d "${ENV_DIR}" ] && [ -x "${ENV_DIR}/bin/python" ]; then
     info "Env already exists, skipping create."
 else
-    ${CONDA_CMD} create -p "${ENV_DIR}" python=${PYTHON_VERSION} -y
+    case "${CREATE_MODE}" in
+        mamba|conda)
+            ${CREATE_MODE} create -p "${ENV_DIR}" python=${PYTHON_VERSION} -y
+            ;;
+        venv)
+            "python${PYTHON_VERSION}" -m venv "${ENV_DIR}"
+            ;;
+        venv-fallback)
+            python3 -m venv "${ENV_DIR}"
+            ;;
+    esac
 fi
 
 echo
