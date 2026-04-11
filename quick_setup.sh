@@ -1,0 +1,70 @@
+#!/bin/bash
+#===============================================================================
+# chai1_mcp Quick Setup
+#===============================================================================
+# Creates a local venv, installs fastmcp + modal, and prints the claude mcp
+# add command. Requires conda/mamba and an already-authenticated modal CLI.
+#
+# IMPORTANT: Before first use you must deploy the Chai-1 Modal app once:
+#   modal deploy ~/biomodals/modal_chai1.py
+# This registers the `chai1` app + `chai1` function so that
+# modal.Function.from_name("chai1", "chai1") resolves inside the MCP.
+#
+# Usage:
+#   cd chai1_mcp
+#   bash quick_setup.sh
+#===============================================================================
+
+set -e
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_DIR="${SCRIPT_DIR}/env"
+PYTHON_VERSION="3.11"
+
+info()    { echo -e "${BLUE}[INFO]${NC} $1"; }
+success() { echo -e "${GREEN}[SUCCESS]${NC} $1"; }
+warn()    { echo -e "${YELLOW}[WARNING]${NC} $1"; }
+error()   { echo -e "${RED}[ERROR]${NC} $1"; }
+
+if command -v mamba &> /dev/null; then
+    CONDA_CMD="mamba"
+elif command -v conda &> /dev/null; then
+    CONDA_CMD="conda"
+else
+    error "Neither conda nor mamba found. Install Miniconda or Mambaforge first."
+    exit 1
+fi
+info "Using ${CONDA_CMD}"
+
+echo
+info "Step 1: create venv at ${ENV_DIR}"
+if [ -d "${ENV_DIR}" ] && [ -x "${ENV_DIR}/bin/python" ]; then
+    info "Env already exists, skipping create."
+else
+    ${CONDA_CMD} create -p "${ENV_DIR}" python=${PYTHON_VERSION} -y
+fi
+
+echo
+info "Step 2: pip install fastmcp modal"
+"${ENV_DIR}/bin/pip" install --upgrade pip
+"${ENV_DIR}/bin/pip" install "fastmcp>=0.4" "modal>=1.0"
+
+echo
+info "Step 3: verify imports"
+"${ENV_DIR}/bin/python" -c "import fastmcp, modal; print('fastmcp', fastmcp.__version__); print('modal', modal.__version__)"
+success "Imports OK"
+
+echo
+warn "One more step (manual): deploy the Chai-1 Modal app if not already done:"
+echo "    modal deploy ~/biomodals/modal_chai1.py"
+echo
+
+echo -e "${GREEN}===== Setup complete =====${NC}"
+echo "Register with Claude Code:"
+echo "  claude mcp add chai1 -- ${ENV_DIR}/bin/python ${SCRIPT_DIR}/src/server.py"
