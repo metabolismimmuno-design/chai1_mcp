@@ -36,6 +36,25 @@ bash quick_setup.sh
 claude mcp add chai1 -- $(pwd)/env/bin/python $(pwd)/src/server.py
 ```
 
+## MSA strategy
+
+`chai1_predict` defaults to ESM-only (`use_msa_server=False`, no MSA) — fast,
+but antigen pTM is often <0.5. For accurate antigen folding, supply MSA one of
+two ways:
+
+- `msa_a3m_by_seq={<chain_seq>: <a3m_content>}` — per-chain pre-computed MSA.
+  `chai_lab` matches files by `sha256(seq.upper())`, so chains absent from the
+  dict fall back to ESM automatically. **This is the recommended path for de
+  novo VHH/antibody designs**: include only the antigen sequence so the antigen
+  gets MSA while the VHH chain stays single-sequence. Supplying VHH MSA would
+  pull CDR3 back to germline canonical templates and mask the designed binding
+  mode.
+- `use_msa_server=True` — live ColabFold MSA for **all** chains. Mutually
+  exclusive with `msa_a3m_by_seq`. Because it contaminates VHH/binder chains,
+  this combo is rejected with `MSA_ASSIGNMENT_MISSING` unless
+  `allow_auto_msa_all_chains=True` is set — only safe when no VHH/binder chain
+  is present.
+
 ## Design notes
 
 - All file paths must be absolute — relative paths are rejected at the schema

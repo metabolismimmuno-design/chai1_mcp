@@ -225,6 +225,9 @@ def chai1_predict(
     num_diffn_timesteps: int = 200,
     seed: int = 42,
     use_esm_embeddings: bool = True,
+    use_msa_server: bool = False,
+    msa_a3m_by_seq: Optional[Dict[str, str]] = None,
+    allow_auto_msa_all_chains: bool = False,
     gpu: Optional[str] = None,
     timeout_min: Optional[int] = None,
     chai1_kwargs: Optional[dict] = None,
@@ -246,6 +249,26 @@ def chai1_predict(
         num_diffn_timesteps: 10..1000, default 200. Diffusion step count.
         seed: Non-negative integer, default 42.
         use_esm_embeddings: Whether to use ESM embeddings (Chai-1 default True).
+        use_msa_server: Whether to fetch MSA from ColabFold for antigen + binder
+            (default False = ESM-only, fast but antigen pTM often <0.5). Set True
+            for accurate antigen folding (~5-15 min slower but raises antigen pTM
+            to ~0.7+). Required for cross-model comparison with Boltz-2 + MSA.
+            **Mutually exclusive with msa_a3m_by_seq** — Chai-1 accepts either
+            pre-computed msa_directory or live ColabFold, not both.
+        msa_a3m_by_seq: Optional dict {chain_sequence: a3m_content_str} for
+            per-chain pre-computed MSA. chai_lab matches files by sha256(seq.upper()),
+            so chains absent from the dict naturally fall back to ESM. **Use this
+            for "antigen MSA + VHH single-sequence"**: include only antigen
+            sequence in the dict; the VHH chain falls back to ESM automatically.
+            Critical for de novo VHH designs — supplying VHH MSA would pull
+            CDR3 back to canonical templates and mask the designed binding mode.
+        allow_auto_msa_all_chains: Explicit opt-in required when use_msa_server=True
+            without msa_a3m_by_seq. Live ColabFold hits ALL chains indiscriminately,
+            which contaminates VHH/binder chains (CDR3 → germline pull). Default
+            False — the call is rejected with MSA_ASSIGNMENT_MISSING in this combo,
+            steering you to the safe per-chain `msa_a3m_by_seq` workflow. Set True
+            only when (a) no VHH/binder chain is present, OR (b) you've consciously
+            accepted CDR contamination for this run.
         gpu: One of "A10G" | "A100" | "H100". If omitted, uses deploy-time
             setting. Applied via modal.Function.with_options when supported.
         timeout_min: 5..180. Modal function timeout. If omitted, uses
@@ -278,6 +301,36 @@ def chai1_predict(
         if timeout_min is not None:
             warnings.extend(validate_int_range(timeout_min, "timeout_min", 5, 180))
         kwargs_clean = validate_kwargs_dict(chai1_kwargs)
+        if msa_a3m_by_seq is not None:
+            if not isinstance(msa_a3m_by_seq, dict) or not all(
+                isinstance(k, str) and isinstance(v, str)
+                for k, v in msa_a3m_by_seq.items()
+            ):
+                raise SchemaError(
+                    "INVALID_PARAM",
+                    "msa_a3m_by_seq must be Dict[str (chain sequence), str (a3m content)]",
+                )
+            if use_msa_server:
+                raise SchemaError(
+                    "INVALID_PARAM",
+                    "msa_a3m_by_seq and use_msa_server=True are mutually exclusive — "
+                    "Chai-1 accepts either pre-computed msa_directory OR live ColabFold.",
+                )
+            # Normalize keys to uppercase to match chai_lab's sha256(seq.upper()) lookup.
+            msa_a3m_by_seq = {k.upper(): v for k, v in msa_a3m_by_seq.items()}
+        # Hard guard: live ColabFold without per-chain control contaminates VHH.
+        if use_msa_server and msa_a3m_by_seq is None and not allow_auto_msa_all_chains:
+            raise SchemaError(
+                "MSA_ASSIGNMENT_MISSING",
+                "use_msa_server=True with no msa_a3m_by_seq: live ColabFold will fetch "
+                "MSA for ALL chains in the FASTA, including any VHH/antibody/binder. "
+                "This pulls CDR3 back to germline canonical templates and masks the "
+                "designed binding mode. Do ONE of:\n"
+                "  1. Set use_msa_server=False and pass msa_a3m_by_seq={<antigen_seq>: <a3m>} "
+                "(antigen gets MSA, VHH falls back to ESM-only — RECOMMENDED for de novo VHH)\n"
+                "  2. Set use_msa_server=False with no msa_a3m_by_seq (all chains ESM-only, fast)\n"
+                "  3. Set allow_auto_msa_all_chains=True (only safe if NO VHH/binder chain is present)"
+            )
     except SchemaError as e:
         return e.as_response()
 
@@ -304,6 +357,8 @@ def chai1_predict(
             num_diffn_timesteps=num_diffn_timesteps,
             seed=seed,
             use_esm_embeddings=use_esm_embeddings,
+            use_msa_server=use_msa_server,
+            msa_a3m_by_seq=msa_a3m_by_seq,
             chai1_kwargs=kwargs_clean,
         )
     except Exception as e:
@@ -328,6 +383,10 @@ def chai1_predict(
             "num_diffn_timesteps": num_diffn_timesteps,
             "seed": seed,
             "use_esm_embeddings": use_esm_embeddings,
+            "use_msa_server": use_msa_server,
+            "msa_a3m_by_seq_keys": (
+                [k[:20] + "..." for k in msa_a3m_by_seq] if msa_a3m_by_seq else None
+            ),
             "gpu": gpu,
             "timeout_min": timeout_min,
             "chai1_kwargs": kwargs_clean,
